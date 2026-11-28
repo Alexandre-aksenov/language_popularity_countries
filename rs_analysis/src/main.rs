@@ -24,6 +24,8 @@ use std_dev::{standard_deviation, StandardDeviationOutput};
 use std::env;
 
 fn main() -> PolarsResult<()> {
+    println!("Data from the file: {}", code_to_path("FR"));
+    
     let df_time_py = extract_data_fr()?;
     
     // Print the DataFrame to the screen
@@ -58,45 +60,17 @@ fn main() -> PolarsResult<()> {
 
 // Data extraction from files.
 
-/*
-/// Extracts historical data for France.
-/// DF with 2 columns: 'Time' (date), 'Python' (i64) , 1 row per month.
-fn extract_data_fr() -> PolarsResult<DataFrame>
-{
-    // Path relative to the Cargo.toml / workspace root directory
-    let file_path = "../dat/FR_2010_2025.csv"; // &str
-
-    // Read the CSV file into a Polars DataFrame
-    let df = CsvReadOptions::default()
-        .with_has_header(true) // CsvReadOptions
-        .try_into_reader_with_file_path(Some(file_path.into()))? // CsvReader<File>
-        .finish()?; // DataFrame
-
-    // Extract the column with indices
-    let df_time_py = df.select(["Time", "Python"])?;
-
-    // Convert the type of column "Time" from "str" to Chrono.
-    // Suggested by Gemini
-    let df_time_py = df_time_py
-        .lazy()
-        .with_columns([
-            col("Time")
-                .str()
-                .to_date(StrptimeOptions { // https://docs.rs/crate/polars-plan/0.55.2#method.to_date
-                    format: Some("%Y-%m-%d".into()),
-                    ..Default::default()
-                })
-        ])// LazyFrame
-        .collect()?;
-    
-    Ok(df_time_py)
-}
-*/
-
 /// Extracts historical data for France.
 /// DF with 2 columns: 'Time' (date), 'Python' (i64) , 1 row per month.
 fn extract_data_fr() -> PolarsResult<DataFrame> {
-    extract_data_from_file("../dat/FR_2010_2025.csv")
+    extract_data_from_file(&code_to_path("FR"))
+    // extract_data_from_file("../dat/FR_2010_2025.csv")
+}
+
+/// Country code (DE, FR, IT) -> path to the file
+/// Example: "FR" -> "../dat/FR_2010_2025.csv"
+fn code_to_path(country_code: &str) -> String {
+    format!("../dat/{}_2010_2025.csv", country_code)
 }
 
 
