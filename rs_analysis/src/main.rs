@@ -20,6 +20,9 @@ use scirs2_core::ndarray::Array1;
 // for numeric output: SD
 use std_dev::{standard_deviation, StandardDeviationOutput};
 
+// For reading the country code from CLI input
+use std::env;
+
 fn main() -> PolarsResult<()> {
     let df_time_py = extract_data_fr()?;
     
@@ -36,31 +39,14 @@ fn main() -> PolarsResult<()> {
     // Compute mean && SD of the original data.
     let ref_array_as_slice = &array_py.as_slice();
     // borrowing is used here to ensure 'array_py' can be reused later. mean: 42.9
-    
-    /*
-    let std_full = result_std(ref_array_as_slice)
-        .expect("Expected a contiguous array"); // 
-    println!("---");
-    println!("SD: {}", std_full.standard_deviation); // 22.4
-    */
-    // ->
+
     let std_full = result_just_std(ref_array_as_slice)?;
     println!("SD: {}", std_full); // 22.4
     
     // Seasonal decomposition
     let result = decompose_seasonal(&array_py, 12, DecompositionModel::Additive)
         .expect("decomposition should succeed");
-    
-    // -> SD of the seasonal component reusing the fn.
-    /*
-    let std_seasonal2 = result_std(&result.seasonal.as_slice())
-        .expect("Expected a contiguous array");
-        // StandardDeviationOutput<f64>
 
-    println!("---");
-    println!("SD of the seasonal part: {}", std_seasonal2.standard_deviation); // 4.6
-    */
-    // ->
     let std_seasonal2 = result_just_std(&result.seasonal.as_slice())?;
     println!("SD of the seasonal part: {}", std_seasonal2); // 4.6
     
@@ -72,6 +58,7 @@ fn main() -> PolarsResult<()> {
 
 // Data extraction from files.
 
+/*
 /// Extracts historical data for France.
 /// DF with 2 columns: 'Time' (date), 'Python' (i64) , 1 row per month.
 fn extract_data_fr() -> PolarsResult<DataFrame>
@@ -104,6 +91,47 @@ fn extract_data_fr() -> PolarsResult<DataFrame>
     
     Ok(df_time_py)
 }
+*/
+
+/// Extracts historical data for France.
+/// DF with 2 columns: 'Time' (date), 'Python' (i64) , 1 row per month.
+fn extract_data_fr() -> PolarsResult<DataFrame> {
+    extract_data_from_file("../dat/FR_2010_2025.csv")
+}
+
+
+/// Extracts historical data from a file.
+/// DF with 2 columns: 'Time' (date), 'Python' (i64) , 1 row per month.
+fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
+{
+    // Read the CSV file into a Polars DataFrame
+    let df = CsvReadOptions::default()
+        .with_has_header(true) // CsvReadOptions
+        .try_into_reader_with_file_path(Some(file_path.into()))? // CsvReader<File>
+        .finish()?; // DataFrame
+
+    // Extract the column with indices
+    let df_time_py = df.select(["Time", "Python"])?;
+
+    // Convert the type of column "Time" from "str" to Chrono.
+    // Suggested by Gemini
+    let df_time_py = df_time_py
+        .lazy()
+        .with_columns([
+            col("Time")
+                .str()
+                .to_date(StrptimeOptions { // https://docs.rs/crate/polars-plan/0.55.2#method.to_date
+                    format: Some("%Y-%m-%d".into()),
+                    ..Default::default()
+                })
+        ])// LazyFrame
+        .collect()?;
+
+    Ok(df_time_py)
+}
+
+
+// Plotting
 
 /// Plot the data.
 /// This minimal plot can be made "prettier" 
@@ -149,39 +177,20 @@ fn cast_py_double_array(df_time_py: &DataFrame) -> PolarsResult<Array1<f64>>
 ///   the 2nd reference is for passing the expected input type to the fn 
 ///   'standard_deviation' .
 /// Output: Result<StandardDeviationOutput>
-// fn result_std(ref_opt_data: &Option<&[f64]>) -> Result<StandardDeviationOutput<f64>, String>
-/*
-fn result_std(ref_opt_data: &Option<&[f64]>) -> Result<StandardDeviationOutput<f64>, String>
-{
-    let std_full = match *ref_opt_data {
-        Some(ref_data) => Ok(standard_deviation(ref_data)),
-        None => Err(String::from("Expected contiguous data")),
-    };
-    // return std_full
-    std_full
-}
-*/
-// ->
 fn result_std(ref_opt_data: &Option<&[f64]>) -> PolarsResult<StandardDeviationOutput<f64>>
 {
-    /*
-    let std_full = match *ref_opt_data {
-        Some(ref_data) => Ok(standard_deviation(ref_data)),
-        None => Err(String::from("Expected contiguous data")),
-    };
-    */
-    // ->
     let std_full = standard_deviation((*ref_opt_data)
         .expect("Expected contiguous data"));
 
     Ok(std_full)
 }
 
+/// Same input as 'result_std' (&Option<&[f64]>).
+/// Output: standard_deviation (f64)
 fn result_just_std(ref_opt_data: &Option<&[f64]>) -> PolarsResult<f64>
 {
     let std_full = result_std(ref_opt_data)
         .expect("Expected a contiguous array"); // mean: 42.9
 
-    // println!("SD: {}", std_full.standard_deviation);
     Ok(std_full.standard_deviation)
 }
