@@ -1,4 +1,8 @@
-// Load the CSV file for France into Polars
+// Load the CSV file for a country with its code from CLI input.
+// Some results:
+// FR -> 0.206
+// DE -> 0.1
+// IT -> 0.166
 
 // use polars::prelude::*;
 //-> {to enable passing the data to a plot}
@@ -22,13 +26,37 @@ use std_dev::{standard_deviation, StandardDeviationOutput};
 
 // For reading the country code from CLI input
 use std::env;
+use std::process;
+
+pub struct Country {
+    pub code: String,
+}
+
+impl Country {
+    /// Reads the country code from CLI input. Defaults to "FR".
+    /// Possible improvement: check that the length equals 2.
+    pub fn new(mut args: std::env::Args) -> Result<Country, &'static str> {
+        args.next();
+
+        let query = args.next()
+            .unwrap_or("FR".to_string());
+        
+        Ok(Country { code: query })
+    }
+}
 
 fn main() -> PolarsResult<()> {
-    println!("Data from the file: {}", code_to_path("FR"));
+    // Read the CLI input.
+    let country = Country::new(env::args()).unwrap_or_else(|err| {
+        eprintln!("Problem parsing arguments: {}", err);
+        process::exit(1);
+    });
     
-    let df_time_py = extract_data_fr()?;
+    println!("Data from the file: {}", code_to_path(&country.code));
     
-    // Print the DataFrame to the screen
+    let df_time_py = extract_data_from_file(&code_to_path(&country.code))?;
+
+        // Print the DataFrame to the screen
     println!("DataFrame for Python with dates:");
     println!("{:?}", df_time_py);
     // -> shape: (194, 2) , 2 columns "Time", "Python" of dtypes : date, i64
@@ -60,12 +88,6 @@ fn main() -> PolarsResult<()> {
 
 // Data extraction from files.
 
-/// Extracts historical data for France.
-/// DF with 2 columns: 'Time' (date), 'Python' (i64) , 1 row per month.
-fn extract_data_fr() -> PolarsResult<DataFrame> {
-    extract_data_from_file(&code_to_path("FR"))
-    // extract_data_from_file("../dat/FR_2010_2025.csv")
-}
 
 /// Country code (DE, FR, IT) -> path to the file
 /// Example: "FR" -> "../dat/FR_2010_2025.csv"
