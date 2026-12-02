@@ -28,6 +28,8 @@ use std_dev::{standard_deviation, StandardDeviationOutput};
 use std::env;
 use std::process;
 
+use rs_analysis::{code_to_path, extract_data_from_file};
+
 pub struct Country {
     pub code: String,
 }
@@ -52,7 +54,7 @@ fn main() -> PolarsResult<()> {
         process::exit(1);
     });
     
-    println!("Data from the file: {}", code_to_path(&country.code));
+    // println!("Data from the file: {}", code_to_path(&country.code));
     
     let df_time_py = extract_data_from_file(&code_to_path(&country.code))?;
 
@@ -88,7 +90,7 @@ fn main() -> PolarsResult<()> {
 
 // Data extraction from files.
 
-
+/*
 /// Country code (DE, FR, IT) -> path to the file
 /// Example: "FR" -> "../dat/FR_2010_2025.csv"
 fn code_to_path(country_code: &str) -> String {
@@ -125,7 +127,7 @@ fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
 
     Ok(df_time_py)
 }
-
+*/
 
 // Plotting
 
