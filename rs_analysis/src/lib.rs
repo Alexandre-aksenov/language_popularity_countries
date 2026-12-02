@@ -5,6 +5,12 @@
 // ->
 use plotlars::polars::prelude::*;
 
+// For scraping from Google Trends:
+use reqwest::blocking::Client;
+use serde_json::{json, Value};
+use std::{error::Error, io, time::Duration};
+
+
 /// Country code (DE, FR, IT) -> path to the file
 /// Example: "FR" -> "../dat/FR_2010_2025.csv"
 pub fn code_to_path(country_code: &str) -> String {
@@ -40,4 +46,88 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
         .collect()?;
 
     Ok(df_time_py)
+}
+
+/// Scrapes data about Python popularity from Google Trends
+pub fn fetch_google_trends(geo: &str) -> Result<DataFrame, Box<dyn Error>> {
+    let client = Client::builder()
+        .cookie_store(true)
+        .timeout(Duration::from_secs(30))
+        .user_agent("Mozilla/5.0")
+        .build()?;
+
+    let hl = "en-US";
+    let tz = "-60";
+    let request = json!({
+        "comparisonItem": [{
+            "keyword": "/m/05z1_",
+            "geo": geo,
+            "time": "2010-01-01 2025-12-31"
+        }],
+        "category": 0,
+        "property": ""
+    }).to_string();
+
+    client.get("https://trends.google.com/")
+        .query(&[("geo", geo)])// incompatible with reqwest=0.13.5
+        .send()?
+        .error_for_status()?;
+
+    let response = client.get("https://trends.google.com/trends/api/explore")
+        .query(&[("hl", hl), ("tz", tz), ("req", request.as_str())])
+        .send()?
+        .error_for_status()?
+        .text()?;
+
+    let json_text = if response.starts_with(")]}") {
+        response.split_once('\n')
+            .ok_or_else(|| io::Error::other("Invalid Google Trends JSON prefix"))?.1
+    } else {
+        &response
+    };
+    let data: Value = serde_json::from_str(json_text)?;
+    let widget = data["widgets"].as_array()
+        .and_then(|widgets| widgets.iter().find(|w| w["id"] == "TIMESERIES"))
+        .ok_or_else(|| io::Error::other("TIMESERIES widget not found"))?;
+    let token = widget["token"].as_str()
+        .ok_or_else(|| io::Error::other("Widget token missing"))?;
+    let widget_request = widget.get("request")
+        .filter(|value| !value.is_null())
+        .ok_or_else(|| io::Error::other("Widget request missing"))?
+        .to_string();
+
+    let csv_text = client
+        .get("https://trends.google.com/trends/api/widgetdata/multiline/csv")
+        .query(&[
+            ("hl", hl), ("tz", tz), ("req", widget_request.as_str()),
+            ("token", token),
+        ])
+        .send()?
+        .error_for_status()?
+        .text()?;
+
+    // Match the Python function's two metadata lines before the header.
+    let csv_body = csv_text.splitn(3, '\n').nth(2)
+        .ok_or_else(|| io::Error::other("Missing CSV header"))?;
+    let mut reader = csv::Reader::from_reader(csv_body.as_bytes());
+    let mut dates = Vec::new();
+    let mut scores = Vec::new();
+    for row in reader.records() {
+        let row = row?;
+        let month = row.get(0).ok_or_else(|| io::Error::other("Missing month"))?;
+        let score = row.get(1).ok_or_else(|| io::Error::other("Missing score"))?;
+        dates.push(format!("{month}-01"));
+        scores.push(if score.trim() == "<1" { 0_i64 } else { score.trim().parse()? });
+    }
+    if dates.is_empty() {
+        return Err(io::Error::other("No Trends data returned").into());
+    }
+
+    let df = df!("Time" => dates, "Python" => scores)?;
+    Ok(df.lazy().with_columns([
+        col("Time").str().to_date(StrptimeOptions {
+            format: Some("%Y-%m-%d".into()),
+            ..Default::default()
+        })
+    ]).collect()?)
 }

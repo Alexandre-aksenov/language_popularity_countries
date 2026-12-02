@@ -1,8 +1,8 @@
 // Load the CSV file for a country with its code from CLI input.
 // Some results:
-// FR -> 0.206
-// DE -> 0.1
-// IT -> 0.166
+// FR -> 0.206 (file), 0.215 (online data)
+// DE -> 0.1 (file), 0.104 (online data)
+// IT -> 0.166 (file), 0.167 (online data)
 
 // use polars::prelude::*;
 //-> {to enable passing the data to a plot}
@@ -28,7 +28,7 @@ use std_dev::{standard_deviation, StandardDeviationOutput};
 use std::env;
 use std::process;
 
-use rs_analysis::{code_to_path, extract_data_from_file};
+use rs_analysis::{code_to_path, extract_data_from_file, fetch_google_trends};
 
 pub struct Country {
     pub code: String,
@@ -56,8 +56,12 @@ fn main() -> PolarsResult<()> {
     
     // println!("Data from the file: {}", code_to_path(&country.code));
     
-    let df_time_py = extract_data_from_file(&code_to_path(&country.code))?;
-
+    // (data extraction from file)
+    // let df_time_py = extract_data_from_file(&code_to_path(&country.code))?;
+    // -> (data extraction from Google servers, error of connection to server is mapped to PolarsError)
+    let df_time_py = fetch_google_trends(&country.code)
+        .map_err(|e| PolarsError::ComputeError(e.to_string().into()))?;
+    
         // Print the DataFrame to the screen
     println!("DataFrame for Python with dates:");
     println!("{:?}", df_time_py);
