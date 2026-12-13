@@ -14,9 +14,7 @@ use plotlars::{Axis, Legend, Line, Plot, Rgb, Shape, Text, TimeSeriesPlot};
 //  plotlars::Plot
 //  plotlars::TimeSeriesPlot
 
-// for STL decomposition
-// use scirs2_series::decomposition::stl::{stl_decomposition, STLOptions};
-// -> seasonal decomposition
+// seasonal decomposition
 use scirs2_series::decomposition::{decompose_seasonal, DecompositionModel};
 
 use scirs2_core::ndarray::Array1;
@@ -24,11 +22,8 @@ use scirs2_core::ndarray::Array1;
 // for numeric output: SD
 use std_dev::{standard_deviation, StandardDeviationOutput};
 
-// For reading the country code from CLI input
-use std::env;
-use std::process;
-
-use rs_analysis::{code_to_path, extract_data_from_file, fetch_google_trends};
+use rs_analysis::{fetch_google_trends};
+// code_to_path, extract_data_from_file
 
 // for user input while the program is running
 use rs_analysis::user_input::query_user_wait;
@@ -51,7 +46,7 @@ fn main() -> PolarsResult<()> {
     
     // Cast the "Python" column from column of i64 to Array1 of f64
     let array_py = cast_py_double_array(&df_time_py)?;
-    println!("Data as an array: {:?}", array_py); // Check the extracted data array
+    // println!("Data as an array: {:?}", array_py); // Check the extracted data array
 
     // Compute mean && SD of the original data.
     let ref_array_as_slice = &array_py.as_slice();
