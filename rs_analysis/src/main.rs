@@ -33,39 +33,13 @@ use rs_analysis::{code_to_path, extract_data_from_file, fetch_google_trends};
 // for user input while the program is running
 use rs_analysis::user_input::query_user_wait;
 
-pub struct Country {
-    pub code: String,
-}
-
-impl Country {
-    /// Reads the country code from CLI input. Defaults to "FR".
-    /// Possible improvement: check that the length equals 2.
-    pub fn new(mut args: std::env::Args) -> Result<Country, &'static str> {
-        args.next();
-
-        let query = args.next()
-            .unwrap_or("FR".to_string());
-        
-        Ok(Country { code: query })
-    }
-}
 
 fn main() -> PolarsResult<()> {
     // Read the CLI input.
-    let country = Country::new(env::args()).unwrap_or_else(|err| {
-        eprintln!("Problem parsing arguments: {}", err);
-        process::exit(1);
-    });
     // -> user input
     let country = query_user_wait();
-
     
-    // (data extraction from file)
-    /*
-    let df_time_py = fetch_google_trends(&country.code)
-        .map_err(|e| PolarsError::ComputeError(e.to_string().into()))?;
-    */
-    // ->
+    // (data extraction from the server Google Trends)
     let df_time_py = fetch_google_trends(&country.alpha2)
         .map_err(|e| PolarsError::ComputeError(e.to_string().into()))?;
 
@@ -99,46 +73,7 @@ fn main() -> PolarsResult<()> {
     Ok(())
 }
 
-// Data extraction from files.
 
-/*
-/// Country code (DE, FR, IT) -> path to the file
-/// Example: "FR" -> "../dat/FR_2010_2025.csv"
-fn code_to_path(country_code: &str) -> String {
-    format!("../dat/{}_2010_2025.csv", country_code)
-}
-
-
-/// Extracts historical data from a file.
-/// DF with 2 columns: 'Time' (date), 'Python' (i64) , 1 row per month.
-fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
-{
-    // Read the CSV file into a Polars DataFrame
-    let df = CsvReadOptions::default()
-        .with_has_header(true) // CsvReadOptions
-        .try_into_reader_with_file_path(Some(file_path.into()))? // CsvReader<File>
-        .finish()?; // DataFrame
-
-    // Extract the column with indices
-    let df_time_py = df.select(["Time", "Python"])?;
-
-    // Convert the type of column "Time" from "str" to Chrono.
-    // Suggested by Gemini
-    let df_time_py = df_time_py
-        .lazy()
-        .with_columns([
-            col("Time")
-                .str()
-                .to_date(StrptimeOptions { // https://docs.rs/crate/polars-plan/0.55.2#method.to_date
-                    format: Some("%Y-%m-%d".into()),
-                    ..Default::default()
-                })
-        ])// LazyFrame
-        .collect()?;
-
-    Ok(df_time_py)
-}
-*/
 
 // Plotting
 
