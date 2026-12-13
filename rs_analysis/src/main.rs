@@ -56,17 +56,21 @@ fn main() -> PolarsResult<()> {
         eprintln!("Problem parsing arguments: {}", err);
         process::exit(1);
     });
-    
-    // println!("Data from the file: {}", code_to_path(&country.code));
+    // -> user input
+    let country = query_user_wait();
+
     
     // (data extraction from file)
-    // let df_time_py = extract_data_from_file(&code_to_path(&country.code))?;
-    // -> (data extraction from Google servers, error of connection to server is mapped to PolarsError)
+    /*
     let df_time_py = fetch_google_trends(&country.code)
         .map_err(|e| PolarsError::ComputeError(e.to_string().into()))?;
-    
-        // Print the DataFrame to the screen
-    println!("DataFrame for Python with dates:");
+    */
+    // ->
+    let df_time_py = fetch_google_trends(&country.alpha2)
+        .map_err(|e| PolarsError::ComputeError(e.to_string().into()))?;
+
+    // Print the DataFrame to the screen
+    println!("DataFrame of searches for Python from {}:", country.name);
     println!("{:?}", df_time_py);
     // -> shape: (194, 2) , 2 columns "Time", "Python" of dtypes : date, i64
     plot_historical(&df_time_py).plot(); // Plot the data.
