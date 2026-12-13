@@ -17,3 +17,5 @@ reqwest = {version = "0.12", features = ["blocking", "cookies", "json"]}
 serde_json = "1"
 csv = "1.4.0"
 
+# For checking the user input is an existing country
+rust_iso3166 = "0.2.0"

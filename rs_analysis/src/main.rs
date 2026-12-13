@@ -30,6 +30,9 @@ use std::process;
 
 use rs_analysis::{code_to_path, extract_data_from_file, fetch_google_trends};
 
+// for user input while the program is running
+use rs_analysis::user_input::query_user_wait;
+
 pub struct Country {
     pub code: String,
 }

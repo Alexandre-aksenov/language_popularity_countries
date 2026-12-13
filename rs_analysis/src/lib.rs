@@ -131,3 +131,36 @@ pub fn fetch_google_trends(geo: &str) -> Result<DataFrame, Box<dyn Error>> {
         })
     ]).collect()?)
 }
+
+
+// Query user's input until a country is received
+pub mod user_input {
+    use std::io;
+
+    use rust_iso3166;
+
+    pub fn query_user_wait() -> rust_iso3166::CountryCode
+    {
+        let mut candidate_move = None;
+
+        while candidate_move.is_none() {
+            println!("Please enter country code:");
+            let mut input = String::new();
+            io::stdin().read_line(&mut input).expect("Failed to read line");
+
+            candidate_move = match input.trim().len() == 2 {
+                true => {
+                    input = input.trim().to_string().to_uppercase();
+                    // Some(Country::new_from_code(input.trim()).unwrap())
+                    match rust_iso3166::from_alpha2(&input) {
+                        Some(c_code) => Some(c_code),
+                        None => {println!("Country cannot be found"); None},
+                    }
+                },
+                false => {println!("The code should be of length 2"); None},
+            }
+        }
+
+        candidate_move.expect("The loop ended in an unexpected state.")
+    }
+}
