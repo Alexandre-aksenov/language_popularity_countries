@@ -22,8 +22,10 @@ use scirs2_core::ndarray::Array1;
 // for numeric output: SD
 use std_dev::{standard_deviation, StandardDeviationOutput};
 
-use rs_analysis::{fetch_google_trends};
+// use rs_analysis::{fetch_google_trends};
 // code_to_path, extract_data_from_file
+// ->
+use rs_analysis::fetch_data::fetch_google_trends;
 
 // for user input while the program is running
 use rs_analysis::user_input::query_user_wait;
