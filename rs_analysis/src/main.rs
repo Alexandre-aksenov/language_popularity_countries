@@ -50,7 +50,7 @@ fn main() -> PolarsResult<()> {
     println!("DataFrame of searches for Python from {}:", country.name);
     println!("{:?}", df_time_py);
     // -> shape: (194, 2) , 2 columns "Time", "Python" of dtypes : date, i64
-    plot_historical(&df_time_py).plot(); // Plot the data.
+    plot_historical(&df_time_py)?.plot(); // Plot the data.
     
     // Cast the "Python" column from column of i64 to Array1 of f64
     let array_py = cast_py_double_array(&df_time_py)?;

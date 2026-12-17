@@ -171,26 +171,87 @@ pub mod user_input {
 
 
 pub mod plot {
-    use plotlars::polars::prelude::DataFrame;
-    use plotlars::TimeSeriesPlot;
+    use plotlars::polars::prelude::*;
+    use plotlars::{Axis, TimeSeriesPlot};
     // full list from the example:
     // use plotlars::{Axis, Legend, Line, Plot, Rgb, Shape, Text, TimeSeriesPlot};
 
     /// Plot the data.
-    /// This minimal plot can be made "prettier" 
-    /// by adding ticks and vertical lines at September.
+    /// Marks September and the first and last observations on the x-axis.
     /// Input: DF with 2 columns
     ///     "Time" (independent)
     ///     "Python" (dependent)
     /// Output: TimeSeriesPlot instance.
     /// see: https://docs.rs/plotlars/latest/plotlars/struct.TimeSeriesPlot.html
-    pub fn plot_historical(df_time_py: &DataFrame) -> TimeSeriesPlot {
-        TimeSeriesPlot::builder()
+    pub fn plot_historical(df_time_py: &DataFrame) -> PolarsResult<TimeSeriesPlot> {
+        let time = df_time_py.column("Time")?;
+        time.date()?;
+        let dates = time.cast(&DataType::String)?;
+        let dates = dates.str()?;
+        let (values, labels) = date_ticks((0..dates.len()).map(|index| dates.get(index)))?;
+        let axis = Axis::new().tick_values(values).tick_labels(labels);
+
+        Ok(TimeSeriesPlot::builder()
             .data(&df_time_py)
             .x("Time")
             .y("Python")
-            .build()
+            .x_axis(&axis)
+            .build())
         // .plot()
+    }
+
+    fn date_ticks<'a>(dates: impl ExactSizeIterator<Item = Option<&'a str>>) -> PolarsResult<(Vec<f64>, Vec<String>)> {
+        let len = dates.len();
+        if len < 2 {
+            return Err(PolarsError::ComputeError("At least two dates are required for the plot".into()));
+        }
+        let mut values = Vec::new();
+        let mut labels = Vec::new();
+        for (index, date) in dates.enumerate() {
+            let date = date.ok_or_else(|| PolarsError::ComputeError("Time contains a null date".into()))?;
+            let month = date.get(5..7).ok_or_else(|| PolarsError::ComputeError("Invalid date".into()))?;
+            let year = date.get(2..4).ok_or_else(|| PolarsError::ComputeError("Invalid date".into()))?;
+            if index == 0 || index == len - 1 || month == "09" {
+                values.push(index as f64);
+                labels.push(format!("{month}/{year}"));
+            }
+        }
+        Ok((values, labels))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{date_ticks, plot_historical};
+        use plotlars::polars::prelude::*;
+
+        #[test]
+        fn builds_plot_from_polars_dates() {
+            let dates = Column::new("Time".into(), &[14610_i32, 14853, 20423])
+                .cast(&DataType::Date).unwrap();
+            let scores = Column::new("Python".into(), &[10_i64, 20, 30]);
+            let df = DataFrame::new_infer_height(vec![dates, scores]).unwrap();
+            assert!(plot_historical(&df).is_ok());
+        }
+
+        #[test]
+        fn ticks_include_endpoints_and_septembers_without_duplicates() {
+            let dates = ["2010-01-01", "2010-09-01", "2011-09-01", "2011-12-01"];
+            let (values, labels) = date_ticks(dates.into_iter().map(Some)).unwrap();
+            assert_eq!(values, [0.0, 1.0, 2.0, 3.0]);
+            assert_eq!(labels, ["01/10", "09/10", "09/11", "12/11"]);
+
+            let dates = ["2010-09-01", "2011-09-01"];
+            let (values, labels) = date_ticks(dates.into_iter().map(Some)).unwrap();
+            assert_eq!(values, [0.0, 1.0]);
+            assert_eq!(labels, ["09/10", "09/11"]);
+        }
+
+        #[test]
+        fn rejects_missing_or_insufficient_dates() {
+            assert!(date_ticks([Some("2010-01-01"), None].into_iter()).is_err());
+            assert!(date_ticks([Some("2010-01-01")].into_iter()).is_err());
+            assert!(date_ticks([Some("bad"), Some("2010-09-01")].into_iter()).is_err());
+        }
     }
 }
 
