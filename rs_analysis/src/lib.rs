@@ -168,3 +168,85 @@ pub mod user_input {
         candidate_move.expect("The loop ended in an unexpected state.")
     }
 }
+
+
+pub mod plot {
+    use plotlars::polars::prelude::DataFrame;
+    use plotlars::TimeSeriesPlot;
+    // full list from the example:
+    // use plotlars::{Axis, Legend, Line, Plot, Rgb, Shape, Text, TimeSeriesPlot};
+
+    /// Plot the data.
+    /// This minimal plot can be made "prettier" 
+    /// by adding ticks and vertical lines at September.
+    /// Input: DF with 2 columns
+    ///     "Time" (independent)
+    ///     "Python" (dependent)
+    /// Output: TimeSeriesPlot instance.
+    /// see: https://docs.rs/plotlars/latest/plotlars/struct.TimeSeriesPlot.html
+    pub fn plot_historical(df_time_py: &DataFrame) -> TimeSeriesPlot {
+        TimeSeriesPlot::builder()
+            .data(&df_time_py)
+            .x("Time")
+            .y("Python")
+            .build()
+        // .plot()
+    }
+}
+
+pub mod data_analysis {
+    use plotlars::polars::prelude::{DataFrame, DataType, PolarsResult};
+    
+    // seasonal decomposition
+    // use scirs2_series::decomposition::{decompose_seasonal, DecompositionModel};
+
+    use scirs2_core::ndarray::Array1;
+
+    // for numeric output: SD
+    use std_dev::{standard_deviation, StandardDeviationOutput};
+
+    
+    /// Cast the "Python" column from i64 to Array1 of f64
+    pub fn cast_py_double_array(df_time_py: &DataFrame) -> PolarsResult<Array1<f64>>
+    {
+        // 1. Cast the "Python" column from i64 to f64
+        let py_series = df_time_py
+            .column("Python")?
+            .cast(&DataType::Float64)?;
+
+        // 2. Collect into a Vec<f64> (handling potential nulls if any exist)
+        let py_vec: Vec<f64> = py_series
+            .f64()?
+            .into_no_null_iter()
+            .collect();
+
+        // 3. Convert to scirs2_core's Array1<f64>
+        let array_py: Array1<f64> = Array1::from_vec(py_vec);
+
+        Ok(array_py)
+    }
+
+    /// Input: data (&Option<&[f64]>).
+    ///   The first reference is for explicitly borrowing data,
+    ///   Option id for a noncontiguous Array upstream may lead to None ,
+    ///   the 2nd reference is for passing the expected input type to the fn 
+    ///   'standard_deviation' .
+    /// Output: Result<StandardDeviationOutput>
+    fn result_std(ref_opt_data: &Option<&[f64]>) -> PolarsResult<StandardDeviationOutput<f64>>
+    {
+        let std_full = standard_deviation((*ref_opt_data)
+            .expect("Expected contiguous data"));
+
+        Ok(std_full)
+    }
+
+    /// Same input as 'result_std' (&Option<&[f64]>).
+    /// Output: standard_deviation (f64)
+    pub fn result_just_std(ref_opt_data: &Option<&[f64]>) -> PolarsResult<f64>
+    {
+        let std_full = result_std(ref_opt_data)
+            .expect("Expected a contiguous array"); // mean: 42.9
+
+        Ok(std_full.standard_deviation)
+    }
+}

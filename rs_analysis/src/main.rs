@@ -9,18 +9,18 @@
 use plotlars::polars::prelude::*;
 
 // see: https://docs.rs/plotlars/latest/plotlars/struct.TimeSeriesPlot.html
-use plotlars::{Axis, Legend, Line, Plot, Rgb, Shape, Text, TimeSeriesPlot};
-//  These imports were unresolved before backend was added to Cargo.toml, but used here.
-//  plotlars::Plot
+// use plotlars::{Axis, Legend, Line, Plot, Rgb, Shape, Text, TimeSeriesPlot};
+//  ->
+use plotlars::Plot;
 //  plotlars::TimeSeriesPlot
 
-// seasonal decomposition
+// seasonal decomposition, can be moved to rs_analysis::data_analysis
 use scirs2_series::decomposition::{decompose_seasonal, DecompositionModel};
 
-use scirs2_core::ndarray::Array1;
+// use scirs2_core::ndarray::Array1;
 
 // for numeric output: SD
-use std_dev::{standard_deviation, StandardDeviationOutput};
+// use std_dev::{standard_deviation, StandardDeviationOutput};
 
 // use rs_analysis::{fetch_google_trends};
 // code_to_path, extract_data_from_file
@@ -29,6 +29,12 @@ use rs_analysis::fetch_data::fetch_google_trends;
 
 // for user input while the program is running
 use rs_analysis::user_input::query_user_wait;
+
+// Plotting
+use rs_analysis::plot::plot_historical;
+
+// Analysis
+use rs_analysis::data_analysis::{cast_py_double_array, result_just_std};
 
 
 fn main() -> PolarsResult<()> {
@@ -48,7 +54,6 @@ fn main() -> PolarsResult<()> {
     
     // Cast the "Python" column from column of i64 to Array1 of f64
     let array_py = cast_py_double_array(&df_time_py)?;
-    // println!("Data as an array: {:?}", array_py); // Check the extracted data array
 
     // Compute mean && SD of the original data.
     let ref_array_as_slice = &array_py.as_slice();
@@ -57,7 +62,7 @@ fn main() -> PolarsResult<()> {
     let std_full = result_just_std(ref_array_as_slice)?;
     println!("SD: {}", std_full); // 22.4
     
-    // Seasonal decomposition
+    // Seasonal decomposition, can be moved into module "data_analysis" as well
     let result = decompose_seasonal(&array_py, 12, DecompositionModel::Additive)
         .expect("decomposition should succeed");
 
@@ -71,27 +76,8 @@ fn main() -> PolarsResult<()> {
 }
 
 
-
-// Plotting
-
-/// Plot the data.
-/// This minimal plot can be made "prettier" 
-/// by adding ticks and vertical lines at September.
-/// Input: DF with 2 columns
-///     "Time" (independent)
-///     "Python" (dependent)
-/// Output: TimeSeriesPlot instance.
-fn plot_historical(df_time_py: &DataFrame) -> TimeSeriesPlot {
-    TimeSeriesPlot::builder()
-        .data(&df_time_py)
-        .x("Time")
-        .y("Python")
-        .build()
-        // .plot()
-}
-
-// fns for Data analysis. The rest will join.
-
+// fns for Data analysis.
+/*
 /// Cast the "Python" column from i64 to Array1 of f64
 fn cast_py_double_array(df_time_py: &DataFrame) -> PolarsResult<Array1<f64>>
 {
@@ -135,3 +121,4 @@ fn result_just_std(ref_opt_data: &Option<&[f64]>) -> PolarsResult<f64>
 
     Ok(std_full.standard_deviation)
 }
+*/
