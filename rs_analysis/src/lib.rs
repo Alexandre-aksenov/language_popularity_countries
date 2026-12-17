@@ -178,6 +178,7 @@ pub mod plot {
 
     /// Plot the data.
     /// Marks September and the first and last observations on the x-axis.
+    /// The last tick is unlabeled to avoid overlapping the preceding label.
     /// Input: DF with 2 columns
     ///     "Time" (independent)
     ///     "Python" (dependent)
@@ -213,7 +214,7 @@ pub mod plot {
             let year = date.get(2..4).ok_or_else(|| PolarsError::ComputeError("Invalid date".into()))?;
             if index == 0 || index == len - 1 || month == "09" {
                 values.push(index as f64);
-                labels.push(format!("{month}/{year}"));
+                labels.push(if index == len - 1 { String::new() } else { format!("{month}/{year}") });
             }
         }
         Ok((values, labels))
@@ -223,6 +224,7 @@ pub mod plot {
     mod tests {
         use super::{date_ticks, plot_historical};
         use plotlars::polars::prelude::*;
+
 
         #[test]
         fn builds_plot_from_polars_dates() {
@@ -238,12 +240,12 @@ pub mod plot {
             let dates = ["2010-01-01", "2010-09-01", "2011-09-01", "2011-12-01"];
             let (values, labels) = date_ticks(dates.into_iter().map(Some)).unwrap();
             assert_eq!(values, [0.0, 1.0, 2.0, 3.0]);
-            assert_eq!(labels, ["01/10", "09/10", "09/11", "12/11"]);
+            assert_eq!(labels, ["01/10", "09/10", "09/11", ""]);
 
             let dates = ["2010-09-01", "2011-09-01"];
             let (values, labels) = date_ticks(dates.into_iter().map(Some)).unwrap();
             assert_eq!(values, [0.0, 1.0]);
-            assert_eq!(labels, ["09/10", "09/11"]);
+            assert_eq!(labels, ["09/10", ""]);
         }
 
         #[test]
