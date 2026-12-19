@@ -245,10 +245,15 @@ pub mod plot {
 
         #[test]
         fn builds_plot_from_polars_dates() {
-            let dates = Column::new("Time".into(), &[14610_i32, 14853, 20423])
-                .cast(&DataType::Date).unwrap();
+            let dates = Column::new("Time".into(), &["2010-01-01", "2010-09-01", "2025-12-01"]);
             let scores = Column::new("Python".into(), &[10_i64, 20, 30]);
-            let df = DataFrame::new_infer_height(vec![dates, scores]).unwrap();
+            let df = DataFrame::new_infer_height(vec![dates, scores]).unwrap()
+                .lazy()
+                .with_columns([col("Time").str().to_date(StrptimeOptions {
+                    format: Some("%Y-%m-%d".into()),
+                    ..Default::default()
+                })])
+                .collect().unwrap();
             assert!(plot_historical(&df).is_ok());
         }
 
