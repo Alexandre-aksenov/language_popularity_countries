@@ -186,10 +186,14 @@ pub mod plot {
     /// see: https://docs.rs/plotlars/latest/plotlars/struct.TimeSeriesPlot.html
     pub fn plot_historical(df_time_py: &DataFrame) -> PolarsResult<TimeSeriesPlot> {
         let time = df_time_py.column("Time")?;
+        
+        // can be converted to a fn time: &Column -> (values: Vec<f64>, labels: Vec<String>)
         time.date()?;
-        let dates = time.cast(&DataType::String)?;
-        let dates = dates.str()?;
+        let dates = time.cast(&DataType::String)?; // Column
+        let dates = dates.str()?; // &StringChunked: https://docs.pola.rs/api/rust/dev/polars/datatypes/type.StringChunked.html
         let (values, labels) = date_ticks((0..dates.len()).map(|index| dates.get(index)))?;
+        // end of possible subfn
+        
         let axis = Axis::new().tick_values(values).tick_labels(labels);
 
         Ok(TimeSeriesPlot::builder()
@@ -201,8 +205,21 @@ pub mod plot {
         // .plot()
     }
 
+    /// Builds ticks from nullable date strings.
+    /// Input. dates: ExactSizeIterator of Option<&str>
+    ///     (see: https://doc.rust-lang.org/beta/core/iter/trait.ExactSizeIterator.html ) .
+    ///     Iterator makes this fn more general, allows testing without building a Polars column.
+    ///     Option allows accepting possible missing values in the Column in input of 'plot_historical'
+    ///     
+    /// Result if ok:
+    ///    indices of ticks to be shown (Vec<f64>),
+    ///    labels (Vec<String>).
+    /// 
+    /// Error if: 
+    ///    None is present in input,
+    ///    one of strings is shorter than 7 characters.
     fn date_ticks<'a>(dates: impl ExactSizeIterator<Item = Option<&'a str>>) -> PolarsResult<(Vec<f64>, Vec<String>)> {
-        let len = dates.len();
+        let len = dates.len(); // requires the trait 'ExactSizeIterator'
         if len < 2 {
             return Err(PolarsError::ComputeError("At least two dates are required for the plot".into()));
         }
