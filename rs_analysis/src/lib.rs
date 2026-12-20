@@ -52,7 +52,8 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
 }
 */
 
-/// Scrapes data about Python popularity from Google Trends
+    /// Fetches monthly Python popularity for a country as a Polars DataFrame.
+    /// Google Trends uses an unofficial API which may change or rate-limit requests.
     pub fn fetch_google_trends(geo: &str) -> Result<DataFrame, Box<dyn Error>> {
         let client = Client::builder()
             .cookie_store(true)
@@ -60,8 +61,16 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
             .user_agent("Mozilla/5.0")
             .build()?;
 
-        let hl = "en-US";
-        let tz = "-60";
+        let (widget_request, token) = fetch_timeseries_widget(&client, geo)?;
+        let csv_text = fetch_timeseries_csv(&client, &widget_request, &token)?;
+        trends_csv_to_dataframe(&csv_text)
+    }
+
+    const HL: &str = "en-US";
+    const TZ: &str = "-60";
+
+    /// Warm up the cookie session, then obtain the TIMESERIES request and token.
+    fn fetch_timeseries_widget(client: &Client, geo: &str) -> Result<(String, String), Box<dyn Error>> {
         let request = json!({
             "comparisonItem": [{
                 "keyword": "/m/05z1_",
@@ -78,11 +87,12 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
             .error_for_status()?;
 
         let response = client.get("https://trends.google.com/trends/api/explore")
-            .query(&[("hl", hl), ("tz", tz), ("req", request.as_str())])
+            .query(&[("hl", HL), ("tz", TZ), ("req", request.as_str())])
             .send()?
             .error_for_status()?
             .text()?;
 
+        // Google may prefix its JSON response with an XSSI guard.
         let json_text = if response.starts_with(")]}") {
             response.split_once('\n')
                 .ok_or_else(|| io::Error::other("Invalid Google Trends JSON prefix"))?.1
@@ -99,17 +109,24 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
             .filter(|value| !value.is_null())
             .ok_or_else(|| io::Error::other("Widget request missing"))?
             .to_string();
+        Ok((widget_request, token.to_string()))
+    }
 
-        let csv_text = client
+    /// Download the CSV using the widget credentials and the same cookie session.
+    fn fetch_timeseries_csv(client: &Client, widget_request: &str, token: &str) -> Result<String, Box<dyn Error>> {
+        Ok(client
             .get("https://trends.google.com/trends/api/widgetdata/multiline/csv")
             .query(&[
-                ("hl", hl), ("tz", tz), ("req", widget_request.as_str()),
+                ("hl", HL), ("tz", TZ), ("req", widget_request),
                 ("token", token),
             ])
             .send()?
             .error_for_status()?
-            .text()?;
+            .text()?)
+    }
 
+    /// Convert monthly CSV rows to Time (Date) and Python (i64) columns.
+    fn trends_csv_to_dataframe(csv_text: &str) -> Result<DataFrame, Box<dyn Error>> {
         // Match the Python function's two metadata lines before the header.
         let csv_body = csv_text.splitn(3, '\n').nth(2)
             .ok_or_else(|| io::Error::other("Missing CSV header"))?;
@@ -134,6 +151,34 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
                 ..Default::default()
             })
         ]).collect()?)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::trends_csv_to_dataframe;
+        use plotlars::polars::prelude::*;
+
+        #[test]
+        fn converts_monthly_csv_to_dataframe() {
+            let csv = "Category: All categories\n\nMonth,Python\n2010-01,42\n2010-02,<1\n";
+            let df = trends_csv_to_dataframe(csv).unwrap();
+            assert_eq!(df.shape(), (2, 2));
+            let dates = df.column("Time").unwrap();
+            assert_eq!(dates.dtype(), &DataType::Date);
+            let dates = dates.cast(&DataType::String).unwrap();
+            assert_eq!(dates.str().unwrap().get(0), Some("2010-01-01"));
+            assert_eq!(dates.str().unwrap().get(1), Some("2010-02-01"));
+            let scores = df.column("Python").unwrap().i64().unwrap();
+            assert_eq!(scores.get(0), Some(42));
+            assert_eq!(scores.get(1), Some(0));
+        }
+
+        #[test]
+        fn rejects_invalid_or_empty_csv() {
+            assert!(trends_csv_to_dataframe("metadata only").is_err());
+            assert!(trends_csv_to_dataframe("metadata\n\nMonth,Python\n").is_err());
+            assert!(trends_csv_to_dataframe("metadata\n\nMonth,Python\n2010-01,invalid\n").is_err());
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 // Load the CSV file for a country with its code from CLI input.
 // Some results:
-// FR -> 0.206 (file), 0.215 (online data)
-// DE -> 0.1 (file), 0.104 (online data)
+// FR -> 0.206 (file), 0.211 (online data)
+// DE -> 0.1 (file), 0.103 (online data)
 // IT -> 0.166 (file), 0.167 (online data)
 
 // use polars::prelude::*;
