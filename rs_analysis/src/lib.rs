@@ -7,7 +7,8 @@ pub mod fetch_data {
     use plotlars::polars::prelude::*;
 
     // For scraping from Google Trends:
-    use reqwest::blocking::Client;
+    use reqwest::blocking::{Client, Response};
+    use reqwest::StatusCode;
     use serde_json::{json, Value};
     use std::{error::Error, io, time::Duration};
 
@@ -61,16 +62,43 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
             .user_agent("Mozilla/5.0")
             .build()?;
 
-        let (widget_request, token) = fetch_timeseries_widget(&client, geo)?;
-        let csv_text = fetch_timeseries_csv(&client, &widget_request, &token)?;
+        let mut requests = RequestPolicy::new(std::thread::sleep);
+        let (widget_request, token) = fetch_timeseries_widget(&client, geo, &mut requests)?;
+        let csv_text = fetch_timeseries_csv(&client, &widget_request, &token, &mut requests)?;
         trends_csv_to_dataframe(&csv_text)
     }
 
     const HL: &str = "en-US";
     const TZ: &str = "-60";
 
+    /// Retry a 429 once, and pace later requests after a successful retry.
+    struct RequestPolicy<S> {
+        paced: bool,
+        sleep: S,
+    }
+
+    impl<S: FnMut(Duration)> RequestPolicy<S> {
+        fn new(sleep: S) -> Self {
+            Self { paced: false, sleep }
+        }
+
+        fn send(&mut self, mut send: impl FnMut() -> reqwest::Result<Response>) -> reqwest::Result<Response> {
+            if self.paced {
+                (self.sleep)(Duration::from_secs(1));
+            }
+            let response = send()?;
+            if response.status() != StatusCode::TOO_MANY_REQUESTS {
+                return response.error_for_status();
+            }
+            (self.sleep)(Duration::from_secs(1));
+            let response = send()?.error_for_status()?;
+            self.paced = true;
+            Ok(response)
+        }
+    }
+
     /// Warm up the cookie session, then obtain the TIMESERIES request and token.
-    fn fetch_timeseries_widget(client: &Client, geo: &str) -> Result<(String, String), Box<dyn Error>> {
+    fn fetch_timeseries_widget(client: &Client, geo: &str, requests: &mut RequestPolicy<impl FnMut(Duration)>) -> Result<(String, String), Box<dyn Error>> {
         let request = json!({
             "comparisonItem": [{
                 "keyword": "/m/05z1_",
@@ -81,15 +109,13 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
             "property": ""
         }).to_string();
 
-        client.get("https://trends.google.com/")
+        requests.send(|| client.get("https://trends.google.com/")
             .query(&[("geo", geo)])// incompatible with reqwest=0.13.5
-            .send()?
-            .error_for_status()?;
+            .send())?;
 
-        let response = client.get("https://trends.google.com/trends/api/explore")
+        let response = requests.send(|| client.get("https://trends.google.com/trends/api/explore")
             .query(&[("hl", HL), ("tz", TZ), ("req", request.as_str())])
-            .send()?
-            .error_for_status()?
+            .send())?
             .text()?;
 
         // Google may prefix its JSON response with an XSSI guard.
@@ -113,15 +139,14 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
     }
 
     /// Download the CSV using the widget credentials and the same cookie session.
-    fn fetch_timeseries_csv(client: &Client, widget_request: &str, token: &str) -> Result<String, Box<dyn Error>> {
-        Ok(client
+    fn fetch_timeseries_csv(client: &Client, widget_request: &str, token: &str, requests: &mut RequestPolicy<impl FnMut(Duration)>) -> Result<String, Box<dyn Error>> {
+        Ok(requests.send(|| client
             .get("https://trends.google.com/trends/api/widgetdata/multiline/csv")
             .query(&[
                 ("hl", HL), ("tz", TZ), ("req", widget_request),
                 ("token", token),
             ])
-            .send()?
-            .error_for_status()?
+            .send())?
             .text()?)
     }
 
@@ -155,8 +180,56 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
 
     #[cfg(test)]
     mod tests {
-        use super::trends_csv_to_dataframe;
+        use super::{trends_csv_to_dataframe, RequestPolicy};
         use plotlars::polars::prelude::*;
+        use reqwest::{blocking::Client, StatusCode};
+        use std::{cell::RefCell, io::{Read, Write}, net::TcpListener, rc::Rc, thread, time::Duration};
+
+        fn server(statuses: &'static [u16]) -> (String, thread::JoinHandle<()>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let handle = thread::spawn(move || {
+                for status in statuses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut request = [0; 4096];
+                    stream.read(&mut request).unwrap();
+                    write!(stream, "HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                }
+            });
+            (url, handle)
+        }
+
+        #[test]
+        fn retry_then_pace_following_requests() {
+            let (url, server) = server(&[200, 429, 200, 200, 429, 200]);
+            let waits = Rc::new(RefCell::new(Vec::new()));
+            let recorded = waits.clone();
+            let mut policy = RequestPolicy::new(move |duration| recorded.borrow_mut().push(duration));
+            let client = Client::new();
+            for expected_waits in [0, 1, 2, 4] {
+                policy.send(|| client.get(&url).send()).unwrap();
+                assert_eq!(waits.borrow().len(), expected_waits);
+            }
+            assert!(waits.borrow().iter().all(|wait| *wait == Duration::from_secs(1)));
+            server.join().unwrap();
+        }
+
+        #[test]
+        fn retry_is_bounded_and_other_errors_are_not_retried() {
+            for (statuses, expected, waits_expected) in [
+                (&[429, 429][..], StatusCode::TOO_MANY_REQUESTS, 1),
+                (&[429, 500][..], StatusCode::INTERNAL_SERVER_ERROR, 1),
+                (&[500][..], StatusCode::INTERNAL_SERVER_ERROR, 0),
+            ] {
+                let (url, server) = server(statuses);
+                let mut waits = Vec::new();
+                let mut policy = RequestPolicy::new(|duration| waits.push(duration));
+                let error = policy.send(|| Client::new().get(&url).send()).unwrap_err();
+                assert_eq!(error.status(), Some(expected));
+                assert_eq!(waits, vec![Duration::from_secs(1); waits_expected]);
+                server.join().unwrap();
+            }
+        }
 
         #[test]
         fn converts_monthly_csv_to_dataframe() {
