@@ -72,26 +72,36 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
     const TZ: &str = "-60";
 
     /// Retry a 429 once, and pace later requests after a successful retry.
+    /// Counts include every request attempt and every one-second wait.
     struct RequestPolicy<S> {
         paced: bool,
         sleep: S,
+        request_count: usize,
+        wait_count: usize,
     }
 
     impl<S: FnMut(Duration)> RequestPolicy<S> {
         fn new(sleep: S) -> Self {
-            Self { paced: false, sleep }
+            Self { paced: false, sleep, request_count: 0, wait_count: 0 }
         }
 
-        fn send(&mut self, mut send: impl FnMut() -> reqwest::Result<Response>) -> reqwest::Result<Response> {
+        fn wait(&mut self) {
+            self.wait_count += 1;
+            (self.sleep)(Duration::from_secs(1));
+        }
+
+        fn send(&mut self, mut make_request: impl FnMut() -> reqwest::Result<Response>) -> reqwest::Result<Response> {
             if self.paced {
-                (self.sleep)(Duration::from_secs(1));
+                self.wait();
             }
-            let response = send()?;
+            self.request_count += 1;
+            let response = make_request()?;
             if response.status() != StatusCode::TOO_MANY_REQUESTS {
                 return response.error_for_status();
             }
-            (self.sleep)(Duration::from_secs(1));
-            let response = send()?.error_for_status()?;
+            self.wait();
+            self.request_count += 1;
+            let response = make_request()?.error_for_status()?;
             self.paced = true;
             Ok(response)
         }
@@ -200,14 +210,32 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
         }
 
         #[test]
+        fn successful_requests_are_not_delayed() {
+            let (url, server) = server(&[200, 200, 200]);
+            let mut waits = Vec::new();
+            let mut policy = RequestPolicy::new(|duration| waits.push(duration));
+            let client = Client::new();
+            for expected_requests in 1..=3 {
+                policy.send(|| client.get(&url).send()).unwrap();
+                assert_eq!(policy.request_count, expected_requests);
+                assert_eq!(policy.wait_count, 0);
+                assert!(!policy.paced);
+            }
+            assert!(waits.is_empty());
+            server.join().unwrap();
+        }
+
+        #[test]
         fn retry_then_pace_following_requests() {
             let (url, server) = server(&[200, 429, 200, 200, 429, 200]);
             let waits = Rc::new(RefCell::new(Vec::new()));
             let recorded = waits.clone();
             let mut policy = RequestPolicy::new(move |duration| recorded.borrow_mut().push(duration));
             let client = Client::new();
-            for expected_waits in [0, 1, 2, 4] {
+            for (expected_requests, expected_waits) in [(1, 0), (3, 1), (4, 2), (6, 4)] {
                 policy.send(|| client.get(&url).send()).unwrap();
+                assert_eq!(policy.request_count, expected_requests);
+                assert_eq!(policy.wait_count, expected_waits);
                 assert_eq!(waits.borrow().len(), expected_waits);
             }
             assert!(waits.borrow().iter().all(|wait| *wait == Duration::from_secs(1)));
@@ -226,6 +254,8 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
                 let mut policy = RequestPolicy::new(|duration| waits.push(duration));
                 let error = policy.send(|| Client::new().get(&url).send()).unwrap_err();
                 assert_eq!(error.status(), Some(expected));
+                assert_eq!(policy.request_count, statuses.len());
+                assert_eq!(policy.wait_count, waits_expected);
                 assert_eq!(waits, vec![Duration::from_secs(1); waits_expected]);
                 server.join().unwrap();
             }
