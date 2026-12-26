@@ -90,23 +90,37 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
             (self.sleep)(Duration::from_secs(1));
         }
 
+        /// Attempt a request. 
+        /// In case of the error 429: 
+        ///    wait for 1 second,
+        ///    retry,
+        ///    update the parameters (fields of the instance) for future requests using this policy.
+        /// Input:
+        ///    make_request ( impl FnMut() -> reqwest::Result<Response> ) :
+        ///        function object consisting of making the "request"
+        ///        (request to Google Trends in real application, to a local server in the tests).
+        /// Returns:
+        ///    response of the last request ( reqwest::Result<Response> ).
         fn send(&mut self, mut make_request: impl FnMut() -> reqwest::Result<Response>) -> reqwest::Result<Response> {
             if self.paced {
                 self.wait();
             }
             self.request_count += 1;
             let response = make_request()?;
-            if response.status() != StatusCode::TOO_MANY_REQUESTS {
-                return response.error_for_status();
+            match response.status() {
+                StatusCode::TOO_MANY_REQUESTS => { // status 429
+                    self.wait();
+                    self.request_count += 1;
+                    let response = make_request()?.error_for_status()?;
+                    self.paced = true;
+                    Ok(response)
+                }
+                _ => response.error_for_status(),
             }
-            self.wait();
-            self.request_count += 1;
-            let response = make_request()?.error_for_status()?;
-            self.paced = true;
-            Ok(response)
         }
     }
 
+    
     /// Warm up the cookie session, then obtain the TIMESERIES request and token.
     fn fetch_timeseries_widget(client: &Client, geo: &str, requests: &mut RequestPolicy<impl FnMut(Duration)>) -> Result<(String, String), Box<dyn Error>> {
         let request = json!({
@@ -128,7 +142,7 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
             .send())?
             .text()?;
 
-        // Google may prefix its JSON response with an XSSI guard.
+        // Google may prefix its JSON response with an XSSI guard. Can be refactored to a separate fn
         let json_text = if response.starts_with(")]}") {
             response.split_once('\n')
                 .ok_or_else(|| io::Error::other("Invalid Google Trends JSON prefix"))?.1
@@ -195,6 +209,7 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
         use reqwest::{blocking::Client, StatusCode};
         use std::{cell::RefCell, io::{Read, Write}, net::TcpListener, rc::Rc, thread, time::Duration};
 
+        /// The local server for testing.
         fn server(statuses: &'static [u16]) -> (String, thread::JoinHandle<()>) {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
