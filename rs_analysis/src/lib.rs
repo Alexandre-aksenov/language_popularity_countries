@@ -234,7 +234,11 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
         #[test]
         fn extracts_timeseries_widget_with_or_without_xssi_guard() {
             let json = r#"{"widgets":[{"id":"OTHER"},{"id":"TIMESERIES","token":"abc","request":{"time":"2010"}}]}"#;
-            for response in [json.to_string(), format!(")]}}'\n{json}")] {
+            let guarded_response = format!(")]}}'\n{json}"); // JSON with ANSSI guard, which is added by Google Trends.
+            assert_eq!(guarded_response, concat!(")]}'\n", r#"{"widgets":[{"id":"OTHER"},{"id":"TIMESERIES","token":"abc","request":{"time":"2010"}}]}"#));
+
+            // Run `extract_timeseries_widget` twice and check the answers.
+            for response in [json.to_string(), guarded_response] {
                 let (request, token) = extract_timeseries_widget(&response).unwrap();
                 assert_eq!(request, r#"{"time":"2010"}"#);
                 assert_eq!(token, "abc");
