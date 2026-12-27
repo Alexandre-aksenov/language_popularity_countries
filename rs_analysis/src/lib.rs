@@ -142,23 +142,45 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
             .send())?
             .text()?;
 
-        // Google may prefix its JSON response with an XSSI guard. Can be refactored to a separate fn
+        extract_timeseries_widget(&response)
+    }
+
+    /// Extract the TIMESERIES request and token from an explore response.
+    /// Specific to the format of Google Trends responses of autumn 2026.
+    /// See the test functions:
+    ///    extracts_timeseries_widget_with_or_without_xssi_guard,
+    ///    rejects_invalid_explore_responses.
+    fn extract_timeseries_widget(response: &str) -> Result<(String, String), Box<dyn Error>> {
+        // Google may prefix its JSON response with an XSSI guard.
+        // This instruction decomposes checks whether the response  starts with ")]}".
+        // In this case, `json_text` is everything after ")]}(.)*\n"
+        // If not, `json_text` is the response itself.
         let json_text = if response.starts_with(")]}") {
             response.split_once('\n')
                 .ok_or_else(|| io::Error::other("Invalid Google Trends JSON prefix"))?.1
+                // .1 : select the suffix AFTER the first '\n' .
         } else {
-            &response
+            response
         };
+        // end of possible subfn
+
+        // Processing `json_text` as JSON data.
         let data: Value = serde_json::from_str(json_text)?;
-        let widget = data["widgets"].as_array()
-            .and_then(|widgets| widgets.iter().find(|w| w["id"] == "TIMESERIES"))
+
+        // widget (&Value) : pointer to the item labelled "TIMESERIES"
+        let widget = data["widgets"].as_array() // Option<&Vec<...>>
+            .and_then(|widgets| widgets.iter().find(|w| w["id"] == "TIMESERIES"))// Option<&Value>
             .ok_or_else(|| io::Error::other("TIMESERIES widget not found"))?;
+
+        // Extracting the fields "token" and "request" from the `widget`.
         let token = widget["token"].as_str()
             .ok_or_else(|| io::Error::other("Widget token missing"))?;
+
         let widget_request = widget.get("request")
             .filter(|value| !value.is_null())
             .ok_or_else(|| io::Error::other("Widget request missing"))?
             .to_string();
+
         Ok((widget_request, token.to_string()))
     }
 
@@ -204,10 +226,33 @@ pub fn extract_data_from_file(file_path: &str) -> PolarsResult<DataFrame>
 
     #[cfg(test)]
     mod tests {
-        use super::{trends_csv_to_dataframe, RequestPolicy};
+        use super::{extract_timeseries_widget, trends_csv_to_dataframe, RequestPolicy};
         use plotlars::polars::prelude::*;
         use reqwest::{blocking::Client, StatusCode};
         use std::{cell::RefCell, io::{Read, Write}, net::TcpListener, rc::Rc, thread, time::Duration};
+
+        #[test]
+        fn extracts_timeseries_widget_with_or_without_xssi_guard() {
+            let json = r#"{"widgets":[{"id":"OTHER"},{"id":"TIMESERIES","token":"abc","request":{"time":"2010"}}]}"#;
+            for response in [json.to_string(), format!(")]}}'\n{json}")] {
+                let (request, token) = extract_timeseries_widget(&response).unwrap();
+                assert_eq!(request, r#"{"time":"2010"}"#);
+                assert_eq!(token, "abc");
+            }
+        }
+
+        #[test]
+        fn rejects_invalid_explore_responses() {
+            for response in [
+                ")]}'",
+                "not json",
+                r#"{"widgets":[]}"#,
+                r#"{"widgets":[{"id":"TIMESERIES","request":{}}]}"#,
+                r#"{"widgets":[{"id":"TIMESERIES","token":"abc","request":null}]}"#,
+            ] {
+                assert!(extract_timeseries_widget(response).is_err());
+            }
+        }
 
         /// The local server for testing.
         fn server(statuses: &'static [u16]) -> (String, thread::JoinHandle<()>) {
